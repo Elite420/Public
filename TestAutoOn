@@ -1,0 +1,227 @@
+#===========================================================================
+# Dell BIOS Auto-On Configuration
+# Run as Administrator / SYSTEM
+#===========================================================================
+
+$LogFile = "C:\Temp\mclogface.txt"
+
+# Create log folder
+New-Item -Path (Split-Path $LogFile) -ItemType Directory -Force | Out-Null
+
+Start-Transcript -Path $LogFile -Append -Force
+
+Write-Host "================================================================="
+Write-Host "Dell BIOS Auto-On Configuration"
+Write-Host "Started: $(Get-Date)"
+Write-Host "Computer: $env:COMPUTERNAME"
+Write-Host "User: $(whoami)"
+Write-Host "================================================================="
+
+$BIOSPassword = "delphi"
+$AutoOnDay    = "EveryDay"
+$AutoOnHour   = 6
+$AutoOnMinute = 0
+
+try
+{
+    #===========================================================================
+    # Diagnostics
+    #===========================================================================
+
+    Write-Host ""
+    Write-Host "===== POWERSHELL VERSION ====="
+    $PSVersionTable
+
+    Write-Host ""
+    Write-Host "===== PACKAGE PROVIDERS ====="
+    Get-PackageProvider | Format-Table -AutoSize
+
+    Write-Host ""
+    Write-Host "===== POWERSHELLGET MODULES ====="
+    Get-Module PowerShellGet -ListAvailable | Format-Table Name,Version,Path -AutoSize
+
+    Write-Host ""
+    Write-Host "===== PACKAGEMANAGEMENT MODULES ====="
+    Get-Module PackageManagement -ListAvailable | Format-Table Name,Version,Path -AutoSize
+
+    #===========================================================================
+    # Force TLS 1.2
+    #===========================================================================
+
+    Write-Host ""
+    Write-Host "Configuring TLS 1.2..."
+
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+    #===========================================================================
+    # Install NuGet Provider
+    #===========================================================================
+
+    Write-Host ""
+    Write-Host "Installing NuGet provider..."
+
+    Install-PackageProvider `
+        -Name NuGet `
+        -MinimumVersion 2.8.5.201 `
+        -Force `
+        -ForceBootstrap `
+        -ErrorAction Stop
+
+    Write-Host "NuGet provider installation complete."
+
+    Write-Host ""
+    Write-Host "Importing NuGet provider..."
+
+    Import-PackageProvider `
+        -Name NuGet `
+        -Force `
+        -ErrorAction Stop
+
+    Write-Host "NuGet provider imported."
+
+    #===========================================================================
+    # Install DellBIOSProvider
+    #===========================================================================
+
+    if (-not (Get-Module -ListAvailable -Name DellBIOSProvider))
+    {
+        Write-Host ""
+        Write-Host "DellBIOSProvider not found."
+
+        Write-Host "Setting PSGallery to Trusted..."
+
+        Set-PSRepository `
+            -Name PSGallery `
+            -InstallationPolicy Trusted `
+            -ErrorAction Stop
+
+        Write-Host "Installing DellBIOSProvider..."
+
+        Install-Module `
+            -Name DellBIOSProvider `
+            -Scope AllUsers `
+            -Force `
+            -AllowClobber `
+            -ErrorAction Stop
+
+        Write-Host "DellBIOSProvider installation completed."
+    }
+    else
+    {
+        Write-Host ""
+        Write-Host "DellBIOSProvider already installed."
+    }
+
+    #===========================================================================
+    # Import Module
+    #===========================================================================
+
+    Write-Host ""
+    Write-Host "Importing DellBIOSProvider..."
+
+    Import-Module DellBIOSProvider -Force -ErrorAction Stop
+
+    Write-Host "DellBIOSProvider imported successfully."
+
+    #===========================================================================
+    # Verify Dell PSDrive
+    #===========================================================================
+
+    Write-Host ""
+    Write-Host "Checking DellSmbios PSDrive..."
+
+    $Drive = Get-PSDrive DellSmbios -ErrorAction SilentlyContinue
+
+    if (-not $Drive)
+    {
+        throw "DellSmbios PSDrive not found."
+    }
+
+    Write-Host "DellSmbios PSDrive found."
+
+    #===========================================================================
+    # Dump Available BIOS Settings
+    #===========================================================================
+
+    Write-Host ""
+    Write-Host "===== DELL POWER MANAGEMENT SETTINGS ====="
+
+    Get-ChildItem DellSmbios:\PowerManagement |
+        Format-List * 
+
+    #===========================================================================
+    # Verify Auto-On Paths Exist
+    #===========================================================================
+
+    Write-Host ""
+    Write-Host "Verifying Auto-On settings exist..."
+
+    Get-Item "DellSmbios:\PowerManagement\AutoOn" -ErrorAction Stop | Out-Host
+    Get-Item "DellSmbios:\PowerManagement\AutoOnHr" -ErrorAction Stop | Out-Host
+    Get-Item "DellSmbios:\PowerManagement\AutoOnMn" -ErrorAction Stop | Out-Host
+
+    Write-Host "Auto-On settings located."
+
+    #===========================================================================
+    # Configure BIOS
+    #===========================================================================
+
+    Write-Host ""
+    Write-Host "Configuring BIOS Auto-On..."
+
+    Write-Host "Setting AutoOn = $AutoOnDay"
+
+    Set-Item `
+        -Path "DellSmbios:\PowerManagement\AutoOn" `
+        -Value $AutoOnDay `
+        -Password $BIOSPassword `
+        -ErrorAction Stop
+
+    Write-Host "Setting AutoOnHr = $AutoOnHour"
+
+    Set-Item `
+        -Path "DellSmbios:\PowerManagement\AutoOnHr" `
+        -Value $AutoOnHour `
+        -Password $BIOSPassword `
+        -ErrorAction Stop
+
+    Write-Host "Setting AutoOnMn = $AutoOnMinute"
+
+    Set-Item `
+        -Path "DellSmbios:\PowerManagement\AutoOnMn" `
+        -Value $AutoOnMinute `
+        -Password $BIOSPassword `
+        -ErrorAction Stop
+
+    Write-Host ""
+    Write-Host "SUCCESS"
+    Write-Host "Schedule: $AutoOnDay"
+    Write-Host ("Time: {0:D2}:{1:D2}" -f $AutoOnHour, $AutoOnMinute)
+}
+catch
+{
+    Write-Host ""
+    Write-Host "==================== FAILURE ===================="
+
+    Write-Host "Exception Message:"
+    Write-Host $_.Exception.Message
+
+    Write-Host ""
+    Write-Host "Full Exception:"
+    $_ | Format-List * -Force
+
+    Write-Host ""
+    Write-Host "Script Stack Trace:"
+    Write-Host $_.ScriptStackTrace
+
+    Write-Host ""
+    Write-Host "================================================="
+
+    exit 1
+}
+finally
+{
+    Write-Host ""
+    Write-Host "Finished: $(Get-Date)"
+    Stop-Transcript
+}
