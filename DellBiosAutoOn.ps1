@@ -1,137 +1,155 @@
 #===========================================================================
 # Dell BIOS Auto-On Configuration
+# Production Version
 #===========================================================================
 
 $LogFile = "C:\Temp\mclogface.txt"
+$BIOSPassword = "delphi"
 
-# Create log folder if needed
+# Desired settings
+$DesiredAutoOn   = "Everyday"
+$DesiredAutoOnHr = 6
+$DesiredAutoOnMn = 0
+
+# Create log directory
 New-Item -Path (Split-Path $LogFile) -ItemType Directory -Force | Out-Null
 
-# Start logging
-Start-Transcript -Path $LogFile -Append -Force
+# Start with a fresh log each run
+if (Test-Path $LogFile)
+{
+    Remove-Item $LogFile -Force -ErrorAction SilentlyContinue
+}
 
-Write-Host "================================================================="
-Write-Host "Script started: $(Get-Date)"
-Write-Host "================================================================="
+Start-Transcript -Path $LogFile -Force
 
-$BIOSPassword = "delphi"
-$AutoOnDay    = "EveryDay"
-$AutoOnHour   = 6
-$AutoOnMinute = 0
+try
+{
+    Write-Host "========================================================="
+    Write-Host "Dell BIOS Auto-On Configuration"
+    Write-Host "Started: $(Get-Date)"
+    Write-Host "Computer: $env:COMPUTERNAME"
+    Write-Host "User: $(whoami)"
+    Write-Host "========================================================="
 
-try {
-
-    Write-Host "Checking for DellBIOSProvider module..."
-
-    #===========================================================================
+    #---------------------------------------------------------------------
     # Install DellBIOSProvider if missing
-    #===========================================================================
+    #---------------------------------------------------------------------
 
-    if (-not (Get-Module -ListAvailable -Name DellBIOSProvider)) {
-
+    if (-not (Get-Module -ListAvailable -Name DellBIOSProvider))
+    {
+        Write-Host ""
         Write-Host "DellBIOSProvider not found. Installing..."
 
-        try {
-            Write-Host "Setting PSGallery as trusted..."
-            Set-PSRepository -Name PSGallery -InstallationPolicy Trusted -ErrorAction Stop
+        [Net.ServicePointManager]::SecurityProtocol =
+            [Net.SecurityProtocolType]::Tls12
 
-            Write-Host "Installing DellBIOSProvider..."
-            Install-Module DellBIOSProvider `
-                -Scope AllUsers `
-                -Force `
-                -AllowClobber `
-                -ErrorAction Stop
+        Install-PackageProvider `
+            -Name NuGet `
+            -MinimumVersion 2.8.5.201 `
+            -Force `
+            -ForceBootstrap `
+            -ErrorAction Stop
 
-            Write-Host "DellBIOSProvider installation completed."
-        }
-        catch {
-            Write-Error "Failed to install DellBIOSProvider"
-            Write-Error $_
-            throw
-        }
+        Import-PackageProvider `
+            -Name NuGet `
+            -Force `
+            -ErrorAction Stop
+
+        Set-PSRepository `
+            -Name PSGallery `
+            -InstallationPolicy Trusted `
+            -ErrorAction Stop
+
+        Install-Module `
+            -Name DellBIOSProvider `
+            -Scope AllUsers `
+            -Force `
+            -AllowClobber `
+            -ErrorAction Stop
+
+        Write-Host "DellBIOSProvider installed successfully."
     }
-    else {
+    else
+    {
+        Write-Host ""
         Write-Host "DellBIOSProvider already installed."
     }
 
-    #===========================================================================
-    # Import Module
-    #===========================================================================
+    #---------------------------------------------------------------------
+    # Apply BIOS settings
+    #---------------------------------------------------------------------
 
-    Write-Host "Importing DellBIOSProvider..."
+    $Commands = @(
+        "Import-Module DellBIOSProvider; Set-Item DellSmbios:\PowerManagement\AutoOnHr $DesiredAutoOnHr -Password '$BIOSPassword'",
+        "Import-Module DellBIOSProvider; Set-Item DellSmbios:\PowerManagement\AutoOnMn $DesiredAutoOnMn -Password '$BIOSPassword'",
+        "Import-Module DellBIOSProvider; Set-Item DellSmbios:\PowerManagement\AutoOn $DesiredAutoOn -Password '$BIOSPassword'"
+    )
 
-    try {
-        Import-Module DellBIOSProvider -Force -ErrorAction Stop
-        Write-Host "Module imported successfully."
+    foreach ($Command in $Commands)
+    {
+        Write-Host ""
+        Write-Host "Running:"
+        Write-Host $Command
+
+        powershell.exe `
+            -NoProfile `
+            -ExecutionPolicy Bypass `
+            -Command $Command
+
+        Write-Host "Exit Code: $LASTEXITCODE"
+
+        if ($LASTEXITCODE -ne 0)
+        {
+            throw "Failed BIOS command: $Command"
+        }
     }
-    catch {
-        Write-Error "Unable to load DellBIOSProvider."
-        Write-Error $_
-        throw
-    }
 
-    #===========================================================================
-    # Verify Dell PSDrive
-    #===========================================================================
-
-    Write-Host "Checking DellSmbios PSDrive..."
-
-    $DellDrive = Get-PSDrive DellSmbios -ErrorAction SilentlyContinue
-
-    if (-not $DellDrive) {
-        throw "DellSmbios PSDrive not found. Device may not support DellBIOSProvider."
-    }
-
-    Write-Host "DellSmbios PSDrive found."
-
-    # Useful diagnostics
-    Write-Host ""
-    Write-Host "PowerManagement path contents:"
-    Get-ChildItem DellSmbios:\PowerManagement | Format-Table -AutoSize
-    Write-Host ""
-
-    #===========================================================================
-    # Configure BIOS
-    #===========================================================================
-
-    Write-Host "Setting AutoOn = $AutoOnDay"
-
-    Set-Item `
-        -Path "DellSmbios:\PowerManagement\AutoOn" `
-        -Value $AutoOnDay `
-        -Password $BIOSPassword `
-        -ErrorAction Stop
-
-    Write-Host "Setting AutoOnHr = $AutoOnHour"
-
-    Set-Item `
-        -Path "DellSmbios:\PowerManagement\AutoOnHr" `
-        -Value $AutoOnHour `
-        -Password $BIOSPassword `
-        -ErrorAction Stop
-
-    Write-Host "Setting AutoOnMn = $AutoOnMinute"
-
-    Set-Item `
-        -Path "DellSmbios:\PowerManagement\AutoOnMn" `
-        -Value $AutoOnMinute `
-        -Password $BIOSPassword `
-        -ErrorAction Stop
+    #---------------------------------------------------------------------
+    # Verification
+    #---------------------------------------------------------------------
 
     Write-Host ""
-    Write-Host "Auto-On configured successfully."
-    Write-Host "Schedule: $AutoOnDay"
-    Write-Host ("Time: {0:D2}:{1:D2}" -f $AutoOnHour, $AutoOnMinute)
+    Write-Host "========================================================="
+    Write-Host "FINAL BIOS SETTINGS"
+    Write-Host "========================================================="
+
+    powershell.exe `
+        -NoProfile `
+        -ExecutionPolicy Bypass `
+        -Command "Import-Module DellBIOSProvider; Get-Item DellSmbios:\PowerManagement\AutoOn; Get-Item DellSmbios:\PowerManagement\AutoOnHr; Get-Item DellSmbios:\PowerManagement\AutoOnMn"
+
+    Write-Host ""
+    Write-Host "#########################################################"
+    Write-Host "# SUCCESS: BIOS COMMANDS COMPLETED"
+    Write-Host "# Review values above."
+    Write-Host "#########################################################"
 }
-catch {
-    Write-Error ""
-    Write-Error "SCRIPT FAILED"
-    Write-Error $_
-    Write-Error ($_ | Format-List * -Force | Out-String)
+catch
+{
+    Write-Host ""
+    Write-Host "==================== FAILURE ===================="
+
+    Write-Host "Message:"
+    Write-Host $_.Exception.Message
+
+    Write-Host ""
+
+    Write-Host "Full Exception:"
+    $_ | Format-List * -Force
+
+    Write-Host ""
+
+    Write-Host "Stack Trace:"
+    Write-Host $_.ScriptStackTrace
+
+    Write-Host ""
+    Write-Host "================================================="
+
     exit 1
 }
-finally {
+finally
+{
     Write-Host ""
-    Write-Host "Script finished: $(Get-Date)"
+    Write-Host "Finished: $(Get-Date)"
     Stop-Transcript
 }
