@@ -8,8 +8,8 @@ $BIOSPassword = "delphi"
 
 # Desired settings
 $DesiredAutoOn   = "Everyday"
-$DesiredAutoOnHr = 6
-$DesiredAutoOnMn = 0
+$DesiredAutoOnHr = 5
+$DesiredAutoOnMn = 50
 
 # Create log directory
 New-Item -Path (Split-Path $LogFile) -ItemType Directory -Force | Out-Null
