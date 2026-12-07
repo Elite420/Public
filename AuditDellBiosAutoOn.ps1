@@ -1,18 +1,25 @@
+param(
+    [switch]$AuditOnly,
+    [switch]$Configure,
+
+    [string]$BIOSPassword = "",
+
+    [string]$AutoOn = "Everyday",
+
+    [int]$AutoOnHr = 6,
+
+    [int]$AutoOnMn = 0
+)
+
 #===========================================================================
-# Dell BIOS Auto-On Audit
+# Dell BIOS Auto-On Script
+# Audit + Configure
 #===========================================================================
 
 $LogFile = "C:\Temp\mclogface.txt"
 
-# Desired settings
-$DesiredAutoOn   = "Everyday"
-$DesiredAutoOnHr = 6
-$DesiredAutoOnMn = 0
-
-# Create log directory
 New-Item -Path (Split-Path $LogFile) -ItemType Directory -Force | Out-Null
 
-# Start with a fresh log each run
 if (Test-Path $LogFile)
 {
     Remove-Item $LogFile -Force -ErrorAction SilentlyContinue
@@ -23,11 +30,24 @@ Start-Transcript -Path $LogFile -Force
 try
 {
     Write-Host "========================================================="
-    Write-Host "Dell BIOS Auto-On Audit"
+    Write-Host "Dell BIOS Auto-On"
     Write-Host "Started: $(Get-Date)"
     Write-Host "Computer: $env:COMPUTERNAME"
     Write-Host "User: $(whoami)"
     Write-Host "========================================================="
+
+    if ($AuditOnly)
+    {
+        Write-Host "Mode: AUDIT"
+    }
+    elseif ($Configure)
+    {
+        Write-Host "Mode: CONFIGURE"
+    }
+    else
+    {
+        throw "Specify either -AuditOnly or -Configure"
+    }
 
     #---------------------------------------------------------------------
     # Install DellBIOSProvider if required
@@ -69,32 +89,60 @@ try
     }
     else
     {
-        Write-Host ""
         Write-Host "DellBIOSProvider already installed."
     }
 
     #---------------------------------------------------------------------
-    # Display BIOS Information
+    # Configuration Mode
+    #---------------------------------------------------------------------
+
+    if ($Configure)
+    {
+        if ([string]::IsNullOrWhiteSpace($BIOSPassword))
+        {
+            throw "BIOSPassword must be supplied when using -Configure"
+        }
+
+        Write-Host ""
+        Write-Host "Applying configuration..."
+        Write-Host "AutoOn   : $AutoOn"
+        Write-Host "AutoOnHr : $AutoOnHr"
+        Write-Host "AutoOnMn : $AutoOnMn"
+
+        $Commands = @(
+            "Import-Module DellBIOSProvider; Set-Item DellSmbios:\PowerManagement\AutoOnHr $AutoOnHr -Password '$BIOSPassword'",
+            "Import-Module DellBIOSProvider; Set-Item DellSmbios:\PowerManagement\AutoOnMn $AutoOnMn -Password '$BIOSPassword'",
+            "Import-Module DellBIOSProvider; Set-Item DellSmbios:\PowerManagement\AutoOn $AutoOn -Password '$BIOSPassword'"
+        )
+
+        foreach ($Command in $Commands)
+        {
+            Write-Host ""
+            Write-Host "Running:"
+            Write-Host $Command
+
+            powershell.exe `
+                -NoProfile `
+                -ExecutionPolicy Bypass `
+                -Command $Command
+
+            Write-Host "Exit Code: $LASTEXITCODE"
+
+            if ($LASTEXITCODE -ne 0)
+            {
+                throw "Failed BIOS command: $Command"
+            }
+        }
+    }
+
+    #---------------------------------------------------------------------
+    # Audit Section
     #---------------------------------------------------------------------
 
     Write-Host ""
     Write-Host "========================================================="
     Write-Host "CURRENT BIOS SETTINGS"
     Write-Host "========================================================="
-
-    powershell.exe `
-        -NoProfile `
-        -ExecutionPolicy Bypass `
-        -Command "
-            Import-Module DellBIOSProvider
-            Get-Item DellSmbios:\PowerManagement\AutoOn
-            Get-Item DellSmbios:\PowerManagement\AutoOnHr
-            Get-Item DellSmbios:\PowerManagement\AutoOnMn
-        "
-
-    #---------------------------------------------------------------------
-    # Retrieve Current Values
-    #---------------------------------------------------------------------
 
     $CurrentAutoOn = (
         powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "
@@ -103,76 +151,73 @@ try
         "
     ).Trim()
 
-    $CurrentAutoOnHr = [int](
+    $CurrentAutoOnHr = (
         powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "
             Import-Module DellBIOSProvider
             (Get-Item DellSmbios:\PowerManagement\AutoOnHr).CurrentValue
         "
-    )
+    ).Trim()
 
-    $CurrentAutoOnMn = [int](
+    $CurrentAutoOnMn = (
         powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "
             Import-Module DellBIOSProvider
             (Get-Item DellSmbios:\PowerManagement\AutoOnMn).CurrentValue
         "
-    )
+    ).Trim()
 
-    Write-Host ""
-    Write-Host "========================================================="
-    Write-Host "SUMMARY"
-    Write-Host "========================================================="
+    $AdminPasswordSet = (
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "
+            Import-Module DellBIOSProvider
+            (Get-Item DellSmbios:\Security\IsAdminPasswordSet).CurrentValue
+        "
+    ).Trim()
+
     Write-Host "Current AutoOn   : $CurrentAutoOn"
     Write-Host "Current AutoOnHr : $CurrentAutoOnHr"
     Write-Host "Current AutoOnMn : $CurrentAutoOnMn"
+    Write-Host "Admin Password Set : $AdminPasswordSet"
 
-    Write-Host ""
-    Write-Host "Expected AutoOn   : $DesiredAutoOn"
-    Write-Host "Expected AutoOnHr : $DesiredAutoOnHr"
-    Write-Host "Expected AutoOnMn : $DesiredAutoOnMn"
-
-    Write-Host ""
-
-    if (
-        ($CurrentAutoOn -eq $DesiredAutoOn) -and
-        ($CurrentAutoOnHr -eq $DesiredAutoOnHr) -and
-        ($CurrentAutoOnMn -eq $DesiredAutoOnMn)
-    )
+    if ($Configure)
     {
-        Write-Host "#########################################################"
-        Write-Host "# COMPLIANT"
-        Write-Host "# BIOS Auto-On matches required configuration."
-        Write-Host "#########################################################"
-    }
-    else
-    {
-        Write-Host "#########################################################"
-        Write-Host "# NON-COMPLIANT"
-        Write-Host "# BIOS Auto-On does not match required configuration."
-        Write-Host "#"
-        Write-Host "# Expected: $DesiredAutoOn $($DesiredAutoOnHr.ToString('00')):$($DesiredAutoOnMn.ToString('00'))"
-        Write-Host "# Actual:   $CurrentAutoOn $($CurrentAutoOnHr.ToString('00')):$($CurrentAutoOnMn.ToString('00'))"
-        Write-Host "#########################################################"
+        Write-Host ""
+        Write-Host "========================================================="
+        Write-Host "CONFIGURATION RESULT"
+        Write-Host "========================================================="
+
+        if (
+            $CurrentAutoOn -eq $AutoOn -and
+            [int]$CurrentAutoOnHr -eq $AutoOnHr -and
+            [int]$CurrentAutoOnMn -eq $AutoOnMn
+        )
+        {
+            Write-Host "#########################################################"
+            Write-Host "# SUCCESS"
+            Write-Host "# BIOS settings match requested values."
+            Write-Host "#########################################################"
+        }
+        else
+        {
+            Write-Host "#########################################################"
+            Write-Host "# FAILURE"
+            Write-Host "# BIOS settings do not match requested values."
+            Write-Host "#########################################################"
+            exit 1
+        }
     }
 
     Write-Host ""
-    Write-Host "AUDIT COMPLETED SUCCESSFULLY"
+    Write-Host "Finished successfully."
 }
 catch
 {
     Write-Host ""
-    Write-Host "==================== AUDIT FAILED ===================="
+    Write-Host "==================== FAILURE ===================="
 
-    Write-Host "Message:"
     Write-Host $_.Exception.Message
 
     Write-Host ""
 
-    Write-Host "Full Exception:"
     $_ | Format-List * -Force
-
-    Write-Host ""
-
-    Write-Host "======================================================"
 
     exit 1
 }
