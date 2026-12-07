@@ -1,11 +1,10 @@
 #===========================================================================
 # Dell BIOS Auto-On Audit
-# Read-Only Audit Script
 #===========================================================================
 
 $LogFile = "C:\Temp\mclogface.txt"
 
-# Desired settings for comparison
+# Desired settings
 $DesiredAutoOn   = "Everyday"
 $DesiredAutoOnHr = 6
 $DesiredAutoOnMn = 0
@@ -31,7 +30,7 @@ try
     Write-Host "========================================================="
 
     #---------------------------------------------------------------------
-    # Install DellBIOSProvider if missing
+    # Install DellBIOSProvider if required
     #---------------------------------------------------------------------
 
     if (-not (Get-Module -ListAvailable -Name DellBIOSProvider))
@@ -75,67 +74,83 @@ try
     }
 
     #---------------------------------------------------------------------
-    # Read BIOS Information
+    # Display BIOS Information
     #---------------------------------------------------------------------
 
     Write-Host ""
     Write-Host "========================================================="
-    Write-Host "BIOS INFORMATION"
+    Write-Host "CURRENT BIOS SETTINGS"
     Write-Host "========================================================="
 
     powershell.exe `
         -NoProfile `
         -ExecutionPolicy Bypass `
-        -Command "Import-Module DellBIOSProvider; Get-Item DellSmbios:\PowerManagement\AutoOn; Get-Item DellSmbios:\PowerManagement\AutoOnHr; Get-Item DellSmbios:\PowerManagement\AutoOnMn; Get-ChildItem DellSmbios:\Security | Where-Object { `$_.Attribute -match 'Password' -or `$_.Attribute -match 'Lockout' }"
-
-    #---------------------------------------------------------------------
-    # Collect Values
-    #---------------------------------------------------------------------
-
-    $AuditValues = powershell.exe `
-        -NoProfile `
-        -ExecutionPolicy Bypass `
         -Command "
             Import-Module DellBIOSProvider
-            `$AutoOn=(Get-Item DellSmbios:\PowerManagement\AutoOn).CurrentValue
-            `$AutoOnHr=(Get-Item DellSmbios:\PowerManagement\AutoOnHr).CurrentValue
-            `$AutoOnMn=(Get-Item DellSmbios:\PowerManagement\AutoOnMn).CurrentValue
-            Write-Output ""`$AutoOn|`$AutoOnHr|`$AutoOnMn""
+            Get-Item DellSmbios:\PowerManagement\AutoOn
+            Get-Item DellSmbios:\PowerManagement\AutoOnHr
+            Get-Item DellSmbios:\PowerManagement\AutoOnMn
         "
 
-    $Parts = $AuditValues.Trim().Split('|')
+    #---------------------------------------------------------------------
+    # Retrieve Current Values
+    #---------------------------------------------------------------------
 
-    $AutoOn   = $Parts[0]
-    $AutoOnHr = [int]$Parts[1]
-    $AutoOnMn = [int]$Parts[2]
+    $CurrentAutoOn = (
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "
+            Import-Module DellBIOSProvider
+            (Get-Item DellSmbios:\PowerManagement\AutoOn).CurrentValue
+        "
+    ).Trim()
+
+    $CurrentAutoOnHr = [int](
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "
+            Import-Module DellBIOSProvider
+            (Get-Item DellSmbios:\PowerManagement\AutoOnHr).CurrentValue
+        "
+    )
+
+    $CurrentAutoOnMn = [int](
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "
+            Import-Module DellBIOSProvider
+            (Get-Item DellSmbios:\PowerManagement\AutoOnMn).CurrentValue
+        "
+    )
 
     Write-Host ""
     Write-Host "========================================================="
     Write-Host "SUMMARY"
     Write-Host "========================================================="
-    Write-Host "AutoOn   = $AutoOn"
-    Write-Host "AutoOnHr = $AutoOnHr"
-    Write-Host "AutoOnMn = $AutoOnMn"
+    Write-Host "Current AutoOn   : $CurrentAutoOn"
+    Write-Host "Current AutoOnHr : $CurrentAutoOnHr"
+    Write-Host "Current AutoOnMn : $CurrentAutoOnMn"
+
+    Write-Host ""
+    Write-Host "Expected AutoOn   : $DesiredAutoOn"
+    Write-Host "Expected AutoOnHr : $DesiredAutoOnHr"
+    Write-Host "Expected AutoOnMn : $DesiredAutoOnMn"
 
     Write-Host ""
 
     if (
-        $AutoOn -eq $DesiredAutoOn -and
-        $AutoOnHr -eq $DesiredAutoOnHr -and
-        $AutoOnMn -eq $DesiredAutoOnMn
+        ($CurrentAutoOn -eq $DesiredAutoOn) -and
+        ($CurrentAutoOnHr -eq $DesiredAutoOnHr) -and
+        ($CurrentAutoOnMn -eq $DesiredAutoOnMn)
     )
     {
         Write-Host "#########################################################"
         Write-Host "# COMPLIANT"
-        Write-Host "# BIOS Auto-On is configured for Everyday at 06:00"
+        Write-Host "# BIOS Auto-On matches required configuration."
         Write-Host "#########################################################"
     }
     else
     {
         Write-Host "#########################################################"
         Write-Host "# NON-COMPLIANT"
-        Write-Host "# Expected : Everyday 06:00"
-        Write-Host "# Detected : $AutoOn $($AutoOnHr.ToString('00')):$($AutoOnMn.ToString('00'))"
+        Write-Host "# BIOS Auto-On does not match required configuration."
+        Write-Host "#"
+        Write-Host "# Expected: $DesiredAutoOn $($DesiredAutoOnHr.ToString('00')):$($DesiredAutoOnMn.ToString('00'))"
+        Write-Host "# Actual:   $CurrentAutoOn $($CurrentAutoOnHr.ToString('00')):$($CurrentAutoOnMn.ToString('00'))"
         Write-Host "#########################################################"
     }
 
