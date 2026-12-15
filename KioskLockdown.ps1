@@ -3,6 +3,7 @@
 # No automatic reboot. Exit 0 success, 1 partial failure, 2 prerequisite failure.
 # IMPORTANT: No supported way to completely disable Keyboard Filter breakout is verified.
 # The scancode map may prevent physical Windows-key breakout but must be tested.
+# Registry keys are created only when absent, avoiding destructive recreation.
 $ErrorActionPreference='Stop'
 $log='C:\temp\catlog.txt'
 New-Item -Path 'C:\temp' -ItemType Directory -Force | Out-Null
@@ -17,7 +18,9 @@ function Step([string]$label,[scriptblock]$action) {
  try { & $action; Log "OK: $label" } catch { $script:fail++; Log "FAILED: $label - $($_.Exception.Message)" 'ERROR' }
 }
 function Reg([string]$path,[string]$name,[object]$value,[string]$kind='DWord') {
- New-Item -Path $path -Force | Out-Null
+ if (-not (Test-Path -LiteralPath $path -PathType Container)) {
+  New-Item -Path $path -Force -ErrorAction Stop | Out-Null
+ }
  New-ItemProperty -Path $path -Name $name -Value $value -PropertyType $kind -Force | Out-Null
  $actual=(Get-ItemProperty -LiteralPath $path -Name $name).$name
  if ($kind -eq 'Binary') { if ([Convert]::ToBase64String([byte[]]$actual) -ne [Convert]::ToBase64String([byte[]]$value)) {throw "Readback mismatch: $path\$name"} }
